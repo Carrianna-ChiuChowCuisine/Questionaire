@@ -293,42 +293,71 @@ class ProposalApp {
         const scene = CONFIG.scenes[sceneIndex];
         const videoOverlay = document.querySelector('.video-overlay');
 
-        // Special-case for scene3: play scene3_1 then scene3_2 back-to-back
-        // without any fade in/out or volume ramps.
+        // Special-case for scene3: play scene3_1 then scene3_2 back-to-back，优化切换黑屏
         if (scene.video === 'scene3') {
-            const playSegment = (assetKey, onEnded) => {
-                const v = document.createElement('video');
-                v.className = 'video-background';
-                v.src = CONFIG.assets[assetKey];
-                v.muted = false;
-                v.playsInline = true;
-                v.currentTime = 0;
-                // No fades: play at full volume immediately
-                v.volume = 1;
+            // 1. 预先创建两个video元素
+            const v1 = document.createElement('video');
+            v1.className = 'video-background';
+            v1.src = CONFIG.assets['scene3_1'];
+            v1.muted = false;
+            v1.playsInline = true;
+            v1.currentTime = 0;
+            v1.volume = 1;
 
-                if (videoOverlay) {
-                    this.appElement.insertBefore(v, videoOverlay);
-                } else {
-                    this.appElement.appendChild(v);
-                }
+            const v2 = document.createElement('video');
+            v2.className = 'video-background';
+            v2.src = CONFIG.assets['scene3_2'];
+            v2.muted = false;
+            v2.playsInline = true;
+            v2.currentTime = 0;
+            v2.volume = 1;
+            v2.style.opacity = '0'; // 初始隐藏
+            v2.style.pointerEvents = 'none';
 
-                // Start playback immediately
-                v.play();
+            // 2. 插入到DOM，v1在v2上面
+            if (videoOverlay) {
+                this.appElement.insertBefore(v2, videoOverlay);
+                this.appElement.insertBefore(v1, v2);
+            } else {
+                this.appElement.appendChild(v2);
+                this.appElement.appendChild(v1);
+            }
 
-                // When this segment ends, remove its element and call next
-                v.addEventListener('ended', () => {
-                    // ensure element cleaned up
-                    try { v.remove(); } catch (e) {}
-                    if (typeof onEnded === 'function') onEnded();
-                }, { once: true });
+            // 3. v2预加载（可选，部分浏览器会自动加载metadata）
+            v2.load();
+
+            // 4. 播放v1
+            v1.play();
+
+            // 5. v1快结束时，提前准备v2
+            let switched = false;
+            const switchToV2 = () => {
+                if (switched) return;
+                switched = true;
+                // 立即显示v2，播放v2
+                v2.style.opacity = '1';
+                v2.style.pointerEvents = '';
+                v2.play();
+                // 立即移除v1
+                try { v1.remove(); } catch (e) {}
             };
 
-            // Play first then second, then continue flow
-            playSegment('scene3_1', () => {
-                playSegment('scene3_2', () => {
-                    this.transitionToNextScene();
-                });
+            // 监听v1结束或快结束
+            v1.addEventListener('ended', switchToV2, { once: true });
+            // 兜底：提前0.1s切换，防止ended事件不及时
+            v1.addEventListener('timeupdate', () => {
+                if (isFinite(v1.duration) && v1.duration > 0) {
+                    if (v1.duration - v1.currentTime < 0.12) {
+                        switchToV2();
+                    }
+                }
             });
+
+            // v2播放完后进入下一场景
+            v2.addEventListener('ended', () => {
+                try { v2.remove(); } catch (e) {}
+                this.transitionToNextScene();
+            }, { once: true });
         } else {
             // 非 scene3 的原始行为（保留淡入淡出逻辑）
             const video = document.createElement('video');
